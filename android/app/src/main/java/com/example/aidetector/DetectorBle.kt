@@ -65,6 +65,10 @@ class DetectorBle(private val context: Context, private val listener: Listener) 
     private var wantConnection = false
     private var discoverStarted = false
 
+    /** 마지막으로 연결이 끊긴 이유 (블루투스 오류 코드. 8 = 응답 시간 초과) */
+    var lastDrop = 0
+        private set
+
     var state = State.IDLE
         private set
 
@@ -126,7 +130,7 @@ class DetectorBle(private val context: Context, private val listener: Listener) 
     private fun startScan() {
         val scanner = adapter?.bluetoothLeScanner
         if (adapter == null || !adapter.isEnabled || scanner == null) {
-            setState(State.IDLE, "블루투스가 꺼져 있어요")
+            setState(State.IDLE, "블루투스가 꺼져 있습니다")
             return
         }
         // 필터 없이 스캔하고 결과에서 이름/서비스 UUID로 고른다.
@@ -140,7 +144,7 @@ class DetectorBle(private val context: Context, private val listener: Listener) 
         main.postDelayed({
             if (scanning) {
                 stopScan()
-                setState(State.IDLE, "장치를 못 찾았어요. 전원과 거리를 확인하세요")
+                setState(State.IDLE, "장치를 찾지 못했습니다. 전원과 거리를 확인하세요")
                 scheduleReconnect()
             }
         }, SCAN_TIMEOUT_MS)
@@ -187,6 +191,7 @@ class DetectorBle(private val context: Context, private val listener: Listener) 
                     rxChar = null
                     writeQueue.clear()
                     writing = false
+                    lastDrop = status
                     setState(State.IDLE, "연결 끊김")
                     scheduleReconnect()
                 }
@@ -205,7 +210,7 @@ class DetectorBle(private val context: Context, private val listener: Listener) 
                 val rx = service?.getCharacteristic(NUS_RX)
                 val cccd = tx?.getDescriptor(CCCD)
                 if (status != BluetoothGatt.GATT_SUCCESS || tx == null || rx == null || cccd == null) {
-                    setState(State.CONNECTING, "장치의 통신 서비스를 못 찾았어요")
+                    setState(State.CONNECTING, "장치의 통신 서비스를 찾지 못했습니다")
                     g.disconnect()
                     return@post
                 }

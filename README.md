@@ -20,10 +20,15 @@ firmware/radio_detector_app/   ESP32 Arduino 스케치 (radio_detector_app.ino)
 | 파일 | 역할 |
 |---|---|
 | `DetectorBle.kt` | 장치 검색·연결, MTU 247 요청, 알림 켜기, 명령 쓰기 대기열, 알림 조각을 JSON 줄로 조립. 끊기면 2초 뒤 재연결 |
-| `MainActivity.kt` | 화면(레이아웃 XML 없이 코드로 생성), 상태 줄, 경고 목록, 찾기 패널, 진동, 권한 요청 |
+| `MainActivity.kt` | 화면(레이아웃 XML 없이 코드로 생성)과 상태. 하단 탭 4개(감시·기기·기록·설정), 전체 화면 4개(탐지기 연결·빈 교실 기억·경고·찾기), 허용 되돌리기(4초), 기록 저장(`log.jsonl`)·공유, 알림 방식(화면·진동·소리) 설정, 권한 요청 |
+| `Widgets.kt` | 직접 그리는 부품: 색(`C`), 스코프(거리 고리·기기 점·파동·훑기·맥동), 찾기 원형 게이지, 소리 막대, 감지 범위 그림 |
+| `res/drawable/ic_*.xml` | 선 아이콘 (디자인 시안의 SVG를 옮긴 것) |
+| `res/font/` | IBM Plex Sans KR, IBM Plex Sans Condensed (SIL OFL 1.1, `android/FONT-LICENSE-OFL.txt`) |
 | `AndroidManifest.xml` | Android 12+ `BLUETOOTH_SCAN`(neverForLocation)·`BLUETOOTH_CONNECT`, 11 이하 `ACCESS_FINE_LOCATION` |
 
 빌드: `android/`를 Android Studio로 열고 Run, 또는 `android/`에서 `gradlew assembleDebug`.
+
+발표 때 폰 화면 띄우기: 폰을 USB로 연결하고 [scrcpy](https://github.com/Genymobile/scrcpy)를 실행하면 노트북에 폰 화면과 소리가 나온다 (Android 11+).
 
 ## 펌웨어 (`firmware/radio_detector_app/`)
 
@@ -54,12 +59,14 @@ Nordic UART Service, BLE 이름 `AI-Detector`. 같은 내용이 시리얼(115200
 |---|---|
 | `HELLO` | hello·status·rows 바로 보내기 |
 | `BASELINE` | 기준선 30초 기록 |
-| `ACK` | 지금 경고 모두 확인 처리 (LED 끔) |
+| `ACK` / `ACK <ble\|wifi> <mac>` | 지금 경고 모두 확인 처리 (LED 끔) / 그 기기만 확인 |
 | `ALLOW <ble\|wifi> <mac>` | 허용 등록 (이후 경고 안 함) |
 | `FIND <ble\|wifi> <mac>` / `FIND OFF` | 그 기기만 집중해서 듣기 / 끝 |
 | `LIST` | 경고 목록 바로 보내기 |
+| `ALL` | 지금 들리는 모든 기기를 `dev` 줄로 보내기 (경고 여부 무관, 시리얼 확인용) |
 | `RESET` | 기준선·허용 목록·기록 모두 지우기 |
 | `PING` | 연결 확인 → `{"ev":"ok","cmd":"PING"}` |
+| `NEAR <dBm>` | 감지 범위 변경 (-100~-30, 기본 -72). 붐비는 곳에선 -60 정도로 올려 가까운 기기만 경고. 재부팅하면 기본값 |
 
 **이벤트 (장치 → 앱, `ev` 필드)**
 
@@ -67,14 +74,16 @@ Nordic UART Service, BLE 이름 `AI-Detector`. 같은 내용이 시리얼(115200
 |---|---|---|
 | `boot` | 부팅 | `t` |
 | `hello` | 연결·`HELLO` | `fw`, `name` |
-| `status` | 1초마다 | `ble`, `wifi`, `alerts`, `base`(0 없음/1 있음/2 기록 중), `left`, `find`, `drop` |
+| `status` | 1초마다 | `ble`, `wifi`, `alerts`, `base`(0 없음/1 있음/2 기록 중), `left`, `find`, `near`, `drop` |
 | `rows` + `row` × n | 3초마다, 최대 10줄 | `rows`: `n`, `total` |
 | `alert` | 새 경고 순간 | `row`와 같음 |
 | `find` | 찾기 중 0.3초마다 | `src`, `mac`, `seen`, `rssi`, `age` |
 | `baseline_start` / `baseline_done` / `ack` / `reset` | 해당 명령·상태 변화 | `t` |
 | `ok` / `err` | 명령 처리 후 | `cmd` |
 
-`row`·`alert` 필드: `i`, `why`, `sev`, `src`(`ble`/`wifi`), `mac`, `rssi`, `ch`, `rate`(초당 프레임), `label`, `acked`, `live`, `age`(초).
+`sum` (3초마다): 경고 중이 아닌, 지금 들리는 기기의 요약. `k` = 종류별 대수 배열(펌웨어 `Kind` 순서, 앱의 `ICON_OF`·`GROUP_OF`와 맞춰야 함), `d` = 기기마다 `[rssi+128][주소 해시]` 2바이트를 이은 hex (최대 160대, 스코프 점 위치).
+
+`row`·`alert` 필드: `i`, `why`, `sev`, `src`(`ble`/`wifi`), `mac`, `rssi`, `ch`, `rate`(초당 프레임), `ki`(종류 번호, `Kind` 순서), `kind`(사람이 읽는 기기 종류, 예: "무선 이어폰", "휴대폰 핫스팟"), `name`(기기가 알린 이름: BLE 이름·공유기 SSID·WPS 기기 이름, UTF-8), `acked`, `live`, `age`(초).
 
 | `why` | 앱 표시 | `sev` |
 |---|---|---|
